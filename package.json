@@ -1,0 +1,41 @@
+{
+  "name": "wesheet",
+  "private": true,
+  "version": "0.8.1",
+  "description": "스프레드시트 편집기 — AI(Claude·ChatGPT)가 시트를 고치는 모습을 그대로 보며 함께 쓰는 표 계산",
+  "author": "WENIV",
+  "license": "MIT",
+  "main": "desktop/main/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/third-party-notices.mjs && node scripts/installer-license.mjs && vite build",
+    "start": "npm run build && electron .",
+    "test": "node --test tests/*.test.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "check:claude-code": "node scripts/claude-code-check.mjs",
+    "dist": "npm run build && electron-builder",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "web:dev": "vite --config web/vite.config.js",
+    "web:build": "node scripts/third-party-notices.mjs && vite build --config web/vite.config.js",
+    "web:preview": "vite preview --config web/vite.config.js",
+    "web:privacy": "npm run web:build && node scripts/web-privacy.mjs",
+    "web:check": "node scripts/web-check.mjs",
+    "web:objects": "node scripts/web-objects-check.mjs",
+    "check:ai": "node scripts/ai-connection-check.mjs"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3",
+    "smol-toml": "^1.9.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.7.0",
+    "electron": "^44.10.2",
+    "electron-builder": "^26.15.3",
+    "playwright": "^1.64.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "vite": "^6.4.4"
+  }
+}
