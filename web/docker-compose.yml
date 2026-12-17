@@ -23,15 +23,8 @@ services:
       - traefik.http.routers.wesheet.tls=true
       - traefik.http.routers.wesheet.tls.certresolver=myresolver
       - traefik.http.services.wesheet.loadbalancer.server.port=80
-      # 옛 이름 wenote sheet의 주소(wenote-sheet.weniv.co.kr)는 한동안 그대로 연다: 최근 파일 등이 브라우저의 그 주소에 남아 있어 곧바로 넘기면
-      # 사용자가 꺼내지 못한다. 화면이 새 주소를 알리고(web/client/host/main.js offerNewAddress), 옮겨 간 뒤 아래 wesheet-old로 넘긴다.
-      - traefik.http.routers.wesheet-former.rule=Host(`wenote-sheet.weniv.co.kr`)
-      - traefik.http.routers.wesheet-former.entrypoints=websecure
-      - traefik.http.routers.wesheet-former.tls=true
-      - traefik.http.routers.wesheet-former.tls.certresolver=myresolver
-      - traefik.http.routers.wesheet-former.service=wesheet
-      # 그 전의 주소(wenote-sheet.wenivops.co.kr)로 오면 같은 경로의 새 주소로 영구 이동(301)한다
-      - traefik.http.routers.wesheet-old.rule=Host(`wenote-sheet.wenivops.co.kr`)
+      # 예전 주소(wenote-sheet.weniv.co.kr, 그 전의 wenote-sheet.wenivops.co.kr)로 오면 같은 경로의 새 주소로 영구 이동(301)한다
+      - traefik.http.routers.wesheet-old.rule=Host(`wenote-sheet.weniv.co.kr`) || Host(`wenote-sheet.wenivops.co.kr`)
       - traefik.http.routers.wesheet-old.entrypoints=websecure
       - traefik.http.routers.wesheet-old.tls=true
       - traefik.http.routers.wesheet-old.tls.certresolver=myresolver

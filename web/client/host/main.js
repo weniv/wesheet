@@ -648,41 +648,5 @@ if (!getSetting("guideShown")) {
 }
 createTab(firstSpec);
 
-/**
- * 예전 이름(wenote sheet)의 주소로 들어오면 새 주소를 알린다. 브라우저 저장소(최근 파일 등)는 주소마다 따로라서
- * 예전 주소를 곧바로 넘기지 않고 한동안 그대로 열어 둔다 (web/docker-compose.yml). 넘어가기 전에 저장할 수 있게 한 창에서 한 번만 묻는다.
- */
-const FORMER_HOSTS = ["wenote-sheet.weniv.co.kr"];
-const NEW_ORIGIN = "https://wesheet.weniv.co.kr";
-const offerNewAddress = async () => {
-  if (!FORMER_HOSTS.includes(location.hostname)) return;
-  try {
-    if (sessionStorage.getItem("wesheet-moved-asked")) return;
-    sessionStorage.setItem("wesheet-moved-asked", "1");
-  } catch {
-    // 저장소를 못 쓰면 매번 묻는다
-  }
-  const answer = await askDialog({
-    message: "wenote sheet가 wesheet로 이름을 바꿨어요.",
-    detail:
-      `새 주소: ${NEW_ORIGIN}\n\n` +
-      "최근 파일 목록은 이 브라우저의 예전 주소에 남아 있어서 새 주소로 옮겨지지 않아요. " +
-      "고치던 파일이 있으면 먼저 저장한 뒤 새 주소로 가 주세요. 파일은 그대로 열 수 있어요.",
-    buttons: [
-      { id: "go", label: "새 주소로 가기", primary: true },
-      { id: "later", label: "나중에" },
-    ],
-    cancelId: "later",
-  });
-  if (answer !== "go") return focusActive();
-  if (tabs.some((tab) => tab.dirty)) {
-    await alertDialog({ message: "저장하지 않은 파일이 있어요.", detail: "파일을 저장한 뒤 이 창을 새로 고치면 다시 물어요." });
-    try { sessionStorage.removeItem("wesheet-moved-asked"); } catch { /* 그대로 */ }
-    return;
-  }
-  location.href = NEW_ORIGIN + location.pathname + location.search;
-};
-offerNewAddress().catch(() => {});
-
 // 탭 줄은 데스크톱과 같은 코드다. window.sheetTabs를 둔 뒤에 읽는다 (import는 이 파일보다 먼저 돌기 때문)
 import("../../../desktop/renderer/tabs/tabs.js");
