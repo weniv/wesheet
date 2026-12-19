@@ -12,7 +12,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { buildMenu } = require("./menu.cjs");
 const { createSettings } = require("./settings.cjs");
-const { SHEET_TYPES, describeSaveError, formatOfPath, isOldSheetPath, isSheetPath, readSheetFile, writeFileSafely } = require("./files.cjs");
+const { SHEET_TYPES, describeSaveError, formatOfPath, isOldSheetPath, isSheetPath, readSheetFile, stampOf, writeFileSafely } = require("./files.cjs");
 const { startBridge } = require("./aiBridge.cjs");
 const claudeConfig = require("./claudeConfig.cjs");
 const chatgptConfig = require("./chatgptConfig.cjs");
@@ -302,6 +302,7 @@ const loadDocInto = (state, doc) => {
   // 읽을 때마다 번호를 매겨, 앞선 화면(시작 화면 등)이 늦게 보낸 "다 읽었다"를 무시한다
   state.loadId = (state.loadId || 0) + 1;
   state.filePath = doc.filePath || null;
+  state.stamp = (doc.filePath && doc.bytes?.stamp) || null;
   state.name = doc.name || null;
   state.bytes = doc.bytes || null;
   state.newDocument = !!doc.newDocument;
@@ -1189,14 +1190,17 @@ ipcMain.handle("doc:ask", async (event, { message, detail = "", buttons = ["확�
  * 저장. target(다른 이름으로 저장·AI의 save_as)이 없으면 지금 파일에 쓴다.
  * @returns {{ error } | { filePath, name, size }}
  */
-ipcMain.handle("doc:save", async (event, { bytes, target = null }) => {
+ipcMain.handle("doc:save", async (event, { bytes, target = null, force = false }) => {
   const state = stateOf(event);
   if (!state) return { error: "파일을 찾지 못했어요." };
   const filePath = target || state.filePath;
   if (!filePath) return { error: "저장할 경로가 없어요." };
   try {
     const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-    await writeFileSafely(filePath, data);
+    // 열 때 잰 표가 있고 같은 파일에 쓰는 거면, 그 사이 다른 프로그램이 고쳤는지 보고 묻는다
+    const expected = !force && state.stamp && samePath(filePath, state.filePath) ? state.stamp : null;
+    await writeFileSafely(filePath, data, { expected });
+    state.stamp = await stampOf(filePath).catch(() => null);
     state.filePath = filePath;
     state.name = null;
     state.hasDoc = true;
@@ -1204,8 +1208,9 @@ ipcMain.handle("doc:save", async (event, { bytes, target = null }) => {
     updateTitle(state);
     return { filePath, name: path.basename(filePath), size: data.length };
   } catch (error) {
+    if (error.code === "FILE_CHANGED") return { conflict: true, error: await describeSaveError(error) };
     console.error("[wesheet] 저장 실패", error);
-    return { error: describeSaveError(error) };
+    return { error: await describeSaveError(error, filePath) };
   }
 });
 
@@ -1249,7 +1254,7 @@ ipcMain.handle("doc:export-pdf", async (event, { suggestedName = "" } = {}) => {
     await writeFileSafely(target, pdf);
     return { filePath: target };
   } catch (error) {
-    return { error: describeSaveError(error) };
+    return { error: await describeSaveError(error, target) };
   } finally {
     if (!state.closed) state.view.setBackgroundColor("#e4e6ea");
   }

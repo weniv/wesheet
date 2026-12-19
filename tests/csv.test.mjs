@@ -103,3 +103,18 @@ test("인코딩대로 쓰기: CP949·UTF-16·UTF-8(BOM 없이), CP949로 못 쓰
   assert.deepEqual([...encodeCsv("가", "utf-16le")], [0xff, 0xfe, 0x00, 0xac]);
   assert.deepEqual([...encodeCsv("a", "utf-8")], [0x61]);
 });
+
+test("2차 R9: 소수점 쉼표가 든 세미콜론 표는 세미콜론으로, 보통 쉼표 표는 그대로 쉼표로 고른다", () => {
+  assert.equal(detectDelimiter("a;1,5;2,5\nb;3,5;4,5"), ";");
+  assert.equal(detectDelimiter("a,b,c\n1,2,3"), ",");
+  assert.equal(detectDelimiter("a,1.5,2\nb,3,4"), ",");
+});
+
+test("2차 R10: UTF-16 BE(BOM FE FF) CSV도 읽고, 저장은 UTF-8 BOM으로 쓴다", () => {
+  const be = Uint8Array.from([0xfe, 0xff, 0xac, 0x00, 0x00, 0x2c, 0x00, 0x31]); // "가,1"
+  const decoded = decodeCsvBytes(be);
+  assert.deepEqual(decoded, { text: "가,1", encoding: "utf-16be" });
+  const saved = encodeCsvAs(decoded.text, decoded.encoding);
+  assert.equal(saved.encoding, "utf-8-bom");
+  assert.deepEqual(decodeCsvBytes(saved.bytes).text, "가,1");
+});

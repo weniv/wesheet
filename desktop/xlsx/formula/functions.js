@@ -133,6 +133,36 @@ const withNumbers = (fn, mode) => (args, ctx) => {
 };
 
 const sum = (values) => values.reduce((total, value) => total + value, 0);
+const sumSlow = withNumbers((values) => sum(values));
+
+/**
+ * 시작이 같은 세로 범위의 SUM(누계: SUM($A$1:A1), SUM($A$1:A2) …)은 앞에서 더한 값에서 이어 더한다.
+ * 칸마다 처음부터 더하면 행이 늘수록 이차 시간이 된다. 더하는 차례는 처음부터 위에서 아래라 부동소수점 결과가 같다.
+ * 오류 칸을 만나거나 앞선 범위가 이미 지나갔으면 undefined (보통 계산으로 간다).
+ */
+const prefixSum = (args, ctx) => {
+  const arg = args[0];
+  if (args.length !== 1 || !(arg instanceof RangeRef) || !(ctx.cache instanceof Map)) return undefined;
+  const clipped = clipRange(arg, ctx);
+  if (clipped.left !== clipped.right || clipped.bottom - clipped.top < 64) return undefined;
+  const key = `sum|${String(arg.sheet).toLowerCase()}|${clipped.left}|${clipped.top}`;
+  let state = ctx.cache.get(key);
+  if (!state) ctx.cache.set(key, (state = { next: clipped.top, total: 0 }));
+  if (clipped.bottom + 1 < state.next) return undefined;
+  const start = state.next;
+  let total = state.total;
+  for (let row = start; row <= clipped.bottom; row += 1) {
+    const value = ctx.cell(arg.sheet, row, clipped.left);
+    if (isError(value)) return undefined;
+    if (typeof value === "number") total += value;
+  }
+  // 칸을 읽다가 같은 누계가 안쪽에서 먼저 더해졌으면 그 결과를 지우지 않는다
+  if (state.next === start) {
+    state.next = clipped.bottom + 1;
+    state.total = total;
+  }
+  return finite(total);
+};
 const mean = (values) => sum(values) / values.length;
 const variance = (values, sample) => {
   const m = mean(values);
@@ -449,7 +479,10 @@ const fixedText = (value, decimals, commas) => {
 
 export const FUNCTIONS = {
   // ── 수학 ──
-  SUM: withNumbers((values) => sum(values)),
+  SUM: (args, ctx) => {
+    const fast = prefixSum(args, ctx);
+    return fast === undefined ? sumSlow(args, ctx) : fast;
+  },
   PRODUCT: withNumbers((values) => (values.length ? values.reduce((total, value) => total * value, 1) : 0)),
   AVERAGE: withNumbers((values) => (values.length ? mean(values) : err(ERRORS.DIV0))),
   AVERAGEA: withNumbers((values) => (values.length ? mean(values) : err(ERRORS.DIV0)), "A"),

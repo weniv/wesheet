@@ -117,7 +117,7 @@ export const transposeFormula = (text, srcRow, srcCol, dstRow, dstCol, { area = 
  * @param {{ formulaSheet: string, sheet: string, axis: "row"|"col", at: number, count: number }} change
  *   at: 0부터 센 자리, count > 0이면 넣기, < 0이면 지우기 (at부터 -count개)
  */
-export const shiftFormula = (text, { formulaSheet, sheet, axis, at, count }) => {
+export const shiftFormula = (text, { formulaSheet, sheet, axis, at, count, keepRelative = false }) => {
   if (!count) return text;
   const isRow = axis === "row";
   const max = isRow ? MAX_ROWS : MAX_COLS;
@@ -130,6 +130,39 @@ export const shiftFormula = (text, { formulaSheet, sheet, axis, at, count }) => 
     if ((isRow && token.kind === "cols") || (!isRow && token.kind === "rows")) return undefined;
     const a = { ...token.a };
     const b = { ...token.b };
+    if (keepRelative) {
+      // 규칙 범위의 왼쪽 위 칸이 지워졌다: 상대 참조는 새 왼쪽 위 칸 기준이라 글자 그대로 두고, $가 붙은 끝점만 옮긴다
+      const absKey = isRow ? "rowAbs" : "colAbs";
+      const lowPart = a[key] <= b[key] ? a : b;
+      const oldA = a[key];
+      const oldB = b[key];
+      let touched = false;
+      for (const part of [a, b]) {
+        if (!part[absKey]) continue;
+        const index = part[key];
+        let next = index;
+        if (count > 0) {
+          if (index >= at) next = index + count;
+          if (next >= max) return refError(token);
+        } else {
+          const n = -count;
+          if (index > at + n - 1) next = index - n;
+          else if (index >= at) {
+            if (token.kind === "cell") return refError(token);
+            next = part === lowPart ? at : at - 1;
+          }
+        }
+        if (next !== index) { part[key] = next; touched = true; }
+      }
+      if (!touched) return undefined;
+      // 두 끝점이 모두 $이고 범위 전체가 지워졌으면 #REF!
+      if (count < 0 && a[absKey] && b[absKey]) {
+        const lo = Math.min(oldA, oldB);
+        const hi = Math.max(oldA, oldB);
+        if (lo >= at && hi <= at - count - 1) return refError(token);
+      }
+      return token.prefix + refBodyText({ kind: token.kind, a, b: token.kind === "cell" ? a : b });
+    }
     const low = Math.min(a[key], b[key]);
     const high = Math.max(a[key], b[key]);
     let newLow = low;

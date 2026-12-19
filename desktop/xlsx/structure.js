@@ -262,17 +262,32 @@ export const shiftCells = (wb, sheet, { axis, at, count }) => {
     node.attrs[attr] = next;
     return true;
   };
+  // 조건부 서식·유효성의 수식은 sqref 왼쪽 위 칸 기준의 상대 참조다. 그 칸이 지워지면 새 왼쪽 위 칸 기준으로 다시 써야 #REF!가 되지 않는다
+  const anchorIndex = (sqref) => {
+    const ranges = String(sqref || "").split(/\s+/).filter(Boolean).map(parseRangeA1).filter(Boolean);
+    if (!ranges.length) return null;
+    return axis === "row" ? Math.min(...ranges.map((r) => r.top)) : Math.min(...ranges.map((r) => r.left));
+  };
+  // 왼쪽 위 칸이 지워졌으면 상대 참조는 글자 그대로 두고 $가 붙은 참조만 옮긴다 (엑셀과 같다)
+  const shiftRule = (text, beforeSqref, afterSqref) => {
+    const before = anchorIndex(beforeSqref);
+    const after = anchorIndex(afterSqref);
+    const anchorGone = before !== null && after !== null && shiftIndex(before, at, count) === null;
+    return anchorGone ? shiftFormula(text, { formulaSheet: sheet.name, sheet: sheet.name, axis, at, count, keepRelative: true }) : shift(text, sheet.name);
+  };
   for (const block of kids(root, "conditionalFormatting")) {
+    const beforeSqref = block.attrs.sqref;
     if (!rewriteSqref(block)) root.children = root.children.filter((item) => item !== block);
-    for (const rule of kids(block, "cfRule")) for (const formula of kids(rule, "formula")) formula.children = [shift(textChildren(formula), sheet.name)];
+    for (const rule of kids(block, "cfRule")) for (const formula of kids(rule, "formula")) formula.children = [shiftRule(textChildren(formula), beforeSqref, block.attrs.sqref)];
   }
   const validations = kid(root, "dataValidations");
   if (validations) {
+    const dvBefore = new Map(kids(validations, "dataValidation").map((item) => [item, item.attrs.sqref]));
     validations.children = validations.children.filter((item) => typeof item !== "object" || item.name === undefined || localName(item.name) !== "dataValidation" || rewriteSqref(item));
     for (const item of kids(validations, "dataValidation")) {
       for (const name of ["formula1", "formula2"]) {
         const formula = kid(item, name);
-        if (formula) formula.children = [shift(textChildren(formula), sheet.name)];
+        if (formula) formula.children = [shiftRule(textChildren(formula), dvBefore.get(item), item.attrs.sqref)];
       }
     }
     validations.attrs.count = String(kids(validations, "dataValidation").length);
@@ -281,6 +296,12 @@ export const shiftCells = (wb, sheet, { axis, at, count }) => {
   const hyperlinks = kid(root, "hyperlinks");
   if (hyperlinks) {
     hyperlinks.children = hyperlinks.children.filter((item) => typeof item !== "object" || item.name === undefined || rewriteSqref(item, "ref"));
+    // 문서 안 이동 주소(location="시트!B3")도 수식 참조와 같은 규칙으로 옮긴다 (지운 칸을 가리키면 그대로 둔다)
+    for (const item of kids(hyperlinks, "hyperlink")) {
+      if (!item.attrs.location) continue;
+      const moved = shift(item.attrs.location, sheet.name);
+      if (!moved.includes("#REF!")) item.attrs.location = moved;
+    }
     if (!kids(hyperlinks, "hyperlink").length) root.children = root.children.filter((item) => item !== hyperlinks);
   }
   const filter = kid(root, "autoFilter");

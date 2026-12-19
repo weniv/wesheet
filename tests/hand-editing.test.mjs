@@ -5,11 +5,11 @@ import { strFromU8, unzipSync } from "fflate";
 import { createBlankWorkbook } from "../desktop/xlsx/blank.js";
 import { runCommand } from "../desktop/xlsx/commands.js";
 import { openWorkbook, saveWorkbook } from "../desktop/xlsx/io.js";
-import { applyFormats, autoSumRange, autoSumTargets, fillInput, guessHeader, pasteCells, pasteText, setColsHidden, setRowsHidden, sortRange } from "../desktop/xlsx/ops.js";
+import { setCellInput, parseInput, applyFormats, autoSumRange, autoSumTargets, fillInput, guessHeader, pasteCells, pasteText, setColsHidden, setRowsHidden, sortRange } from "../desktop/xlsx/ops.js";
 import { transposeFormula } from "../desktop/xlsx/formula/transform.js";
 import { FormulaError } from "../desktop/xlsx/formula/evaluate.js";
 import { recalculate } from "../desktop/xlsx/calc.js";
-import { describeSheet } from "../desktop/xlsx/read.js";
+import { describeSheet, displayOf } from "../desktop/xlsx/read.js";
 
 const run = (wb, name, args) => runCommand(wb, name, args, {});
 const edit = (wb, change) => {
@@ -273,4 +273,109 @@ test("재검토 R4: AI 정렬의 답이 숨은 행을 제자리에 두었다고 
   assert.match(text, /숨은 행 1개.*제자리/);
   run(wb, "set_row_height", { from: 3, hidden: false });
   assert.doesNotMatch(run(wb, "sort_range", { range: "A1:B4", by: [{ column: "B" }], has_header: true }).text, /숨은 행/);
+});
+
+test("백분율 서식 칸에 5를 치면 5%, 0.1은 10%이고, %를 붙이면 그대로다 (엑셀의 자동 백분율 입력)", () => {
+  const wb = createBlankWorkbook();
+  const sheet = wb.worksheets[0];
+  run(wb, "format_range", { range: "A1:A4", number_format: "percent" });
+  edit(wb, (b) => {
+    setCellInput(b, sheet, 0, 0, "5");
+    setCellInput(b, sheet, 1, 0, "0.1");
+    setCellInput(b, sheet, 2, 0, "12.5%");
+    setCellInput(b, sheet, 3, 0, "1e2");
+  });
+  assert.deepEqual([0, 1, 2, 3].map((row) => sheet.value(row, 0)), [0.05, 0.1, 0.125, 1]);
+  // 서식이 일반인 칸은 그대로 5
+  edit(wb, (b) => setCellInput(b, sheet, 0, 2, "5"));
+  assert.equal(sheet.value(0, 2), 5);
+  // 저장했다 다시 열어도 같다
+  const reopened = reopen(wb).worksheets[0];
+  assert.equal(reopened.value(0, 0), 0.05);
+});
+
+test("숫자 서식 칸에 날짜·백분율을 치면 서식이 바뀌어 보이고, 너무 큰 수는 글자로 둔다", () => {
+  const wb = createBlankWorkbook();
+  const sheet = wb.worksheets[0];
+  run(wb, "format_range", { range: "A1:A3", number_format: "number" });
+  edit(wb, (b) => {
+    setCellInput(b, sheet, 0, 0, "2026-12-19");
+    setCellInput(b, sheet, 1, 0, "50%");
+    setCellInput(b, sheet, 2, 0, "1e400");
+  });
+  assert.equal(displayOf(wb, sheet, 0, 0).text, "2026-12-19");
+  assert.equal(displayOf(wb, sheet, 1, 0).text, "50%");
+  assert.equal(sheet.value(2, 0), "1e400");
+  assert.deepEqual(parseInput("1e400"), { value: "1e400" });
+  assert.deepEqual(parseInput("5", { percentFormat: true }), { value: 0.05 });
+});
+
+test("쉼표가 든 숫자를 쳐도 숫자·통화 서식 칸의 서식(통화 기호·소수 자릿수)은 그대로다", () => {
+  const wb = createBlankWorkbook();
+  const sheet = wb.worksheets[0];
+  const codes = ['"₩"#,##0', "#,##0.00", "0.000"];
+  codes.forEach((code, i) => run(wb, "format_range", { range: `A${i + 1}`, number_format: code }));
+  const before = codes.map((_, i) => wb.styles.look(sheet.cell(i, 0).s).numFmt);
+  edit(wb, (b) => codes.forEach((_, i) => setCellInput(b, sheet, i, 0, "1,234.5")));
+  const after = codes.map((_, i) => wb.styles.look(sheet.cell(i, 0).s).numFmt);
+  assert.deepEqual(after, before);
+  assert.equal(sheet.value(0, 0), 1234.5);
+});
+
+test("2차 R1: 붙여넣기도 입력과 같이 백분율 칸에 5는 5%, 숫자 칸에 날짜·백분율은 서식을 바꾼다 (저장 뒤에도)", () => {
+  const wb = createBlankWorkbook();
+  const sheet = wb.worksheets[0];
+  run(wb, "format_range", { range: "A1", number_format: "percent" });
+  run(wb, "format_range", { range: "B1:B2", number_format: "number" });
+  edit(wb, (b) => pasteText(b, sheet, 0, 0, [["5", "2026-12-19"], ["", "50%"]]));
+  assert.equal(sheet.value(0, 0), 0.05);
+  assert.equal(displayOf(wb, sheet, 0, 0).text, "5%");
+  assert.equal(displayOf(wb, sheet, 0, 1).text, "2026-12-19");
+  assert.equal(displayOf(wb, sheet, 1, 1).text, "50%");
+  const reopened = reopen(wb);
+  assert.equal(reopened.worksheets[0].value(0, 0), 0.05);
+  assert.equal(displayOf(reopened, reopened.worksheets[0], 0, 1).text, "2026-12-19");
+});
+
+test("2차 R7: 숫자만 이름인 시트는 순번보다 이름으로 먼저 찾고, 이름이 없을 때만 숫자 글자를 순번으로 읽는다", () => {
+  const wb = createBlankWorkbook();
+  run(wb, "rename_sheet", { sheet: 1, name: "첫째" });
+  run(wb, "add_sheet", { name: "2026" });
+  run(wb, "write_values", { sheet: "2026", start: "A1", values: [["연도"]] });
+  assert.equal(wb.sheet("2026").value(0, 0), "연도");
+  assert.equal(wb.sheets.length, 2);
+  // "2"는 이름이 아니므로 순번 2(= "2026" 시트)로 읽는다. 숫자는 항상 순번
+  run(wb, "write_values", { sheet: "2", start: "B1", values: [["순번"]] });
+  assert.equal(wb.sheet("2026").value(0, 1), "순번");
+  // 이름이 "2"인 시트가 있으면 글자 "2"는 그 시트, 숫자 2는 순번
+  run(wb, "add_sheet", { name: "2" });
+  run(wb, "write_values", { sheet: "2", start: "A1", values: [["이름"]] });
+  assert.equal(wb.sheet("2").value(0, 0), "이름");
+  run(wb, "write_values", { sheet: 2, start: "C1", values: [["번호"]] });
+  assert.equal(wb.sheet("2026").value(0, 2), "번호");
+});
+
+test("2차 R8: 누계 SUM($A$1:An)은 이어 더해 계산하고 결과가 처음부터 더한 값과 같으며, 큰 시트 편집도 빠르다", () => {
+  const wb = createBlankWorkbook();
+  const sheet = wb.worksheets[0];
+  const n = 3000;
+  const values = [];
+  const formulas = [];
+  for (let i = 1; i <= n; i += 1) {
+    values.push([i % 7 === 0 ? "글" : i % 11 === 0 ? true : (i % 13) * 0.1 + 0.01]);
+    formulas.push({ cell: `B${i}`, formula: `=SUM($A$1:A${i})` });
+    formulas.push({ cell: `D${i}`, formula: `=SUM($A$1:A${i},0)` }); // 인수가 둘이라 이어 더하기를 안 쓰는 보통 계산
+    formulas.push({ cell: `C${i}`, formula: i === 70 ? "=SUM(A1:A70)+SUM(A1:A100)" : `=SUM(A${Math.max(1, i - 80)}:A${i})` });
+  }
+  run(wb, "write_values", { start: "A1", values });
+  run(wb, "write_formulas", { cells: formulas });
+  const expected = (from, to) => values.slice(from - 1, to).reduce((total, [v]) => (typeof v === "number" ? total + v : total), 0);
+  for (let i = 1; i <= n; i += 1) assert.equal(sheet.value(i - 1, 1), sheet.value(i - 1, 3), `누계 B${i}`);
+  assert.ok(Math.abs(sheet.value(n - 1, 1) - expected(1, n)) < 1e-6);
+  assert.ok(Math.abs(sheet.value(1999, 2) - expected(1920, 2000)) < 1e-6);
+  const started = performance.now();
+  edit(wb, (b) => setCellInput(b, sheet, 0, 0, "5"));
+  assert.ok(performance.now() - started < 3000, "한 칸 편집 뒤 다시 계산이 이차 시간으로 느려지지 않는다");
+  assert.ok(Math.abs(sheet.value(n - 1, 1) - (expected(1, n) - values[0][0] + 5)) < 1e-6);
+  assert.equal(sheet.value(n - 1, 1), sheet.value(n - 1, 3));
 });

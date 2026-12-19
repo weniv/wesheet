@@ -17,6 +17,8 @@ export const decodeCsvBytes = (bytes) => {
     return { text: new TextDecoder("utf-8").decode(data.subarray(3)), encoding: "utf-8-bom" };
   }
   if (data[0] === 0xff && data[1] === 0xfe) return { text: new TextDecoder("utf-16le").decode(data.subarray(2)), encoding: "utf-16le" };
+  // UTF-16 BE는 읽기만 하고, 저장은 UTF-8 BOM으로 쓴다 (CP949로 잘못 읽어 깨진 채 저장되는 것을 막는다)
+  if (data[0] === 0xfe && data[1] === 0xff) return { text: new TextDecoder("utf-16be").decode(data.subarray(2)), encoding: "utf-16be" };
   try {
     return { text: new TextDecoder("utf-8", { fatal: true }).decode(data), encoding: "utf-8" };
   } catch {
@@ -49,16 +51,25 @@ const countPerLine = (text, delimiter) => {
 export const detectDelimiter = (text) => {
   let best = ",";
   let bestScore = -1;
+  const scores = new Map();
   for (const delimiter of CANDIDATES) {
     const counts = countPerLine(String(text ?? ""), delimiter);
     const total = counts.reduce((sum, n) => sum + n, 0);
     if (!total) continue;
     const consistent = counts.every((n) => n === counts[0]) && counts[0] > 0;
     const score = (consistent ? 1_000_000 : 0) + total;
+    scores.set(delimiter, { score, total });
     if (score > bestScore) {
       bestScore = score;
       best = delimiter;
     }
+  }
+  // 쉼표와 세미콜론이 비긴 경우: 쉼표가 대부분 소수점(1,5)이면 세미콜론으로 나눈 표다 (유럽식 숫자)
+  if (best === "," && scores.get(";") && scores.get(";").score === scores.get(",").score) {
+    const sample = String(text ?? "").slice(0, 4000);
+    const decimals = (sample.match(/\d,\d/g) || []).length;
+    const commas = (sample.match(/,/g) || []).length;
+    if (decimals * 2 >= commas) best = ";";
   }
   return best;
 };

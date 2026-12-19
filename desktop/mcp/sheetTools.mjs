@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { XlsxError } from "../xlsx/workbook.js";
-import { openWorkbook, saveWorkbook, isCsvPath } from "../xlsx/io.js";
+import { openWorkbook, saveWorkbook, isCsvPath, csvLosses, macroLossNotice } from "../xlsx/io.js";
 import { createBlankWorkbook } from "../xlsx/blank.js";
 import { OpError, runCommand } from "../xlsx/commands.js";
 import { addSheet, formatRange, renameSheet, setFreeze, writeFormulas, writeValues } from "../xlsx/ops.js";
@@ -122,9 +122,10 @@ export const createSheetTools = ({ userDataDir, launch, live = true }) => {
     return { tab: tabDoc?.tab ?? null, path: filePath, title: path.basename(filePath) };
   };
 
-  const loadFile = (filePath) => {
+  /** nameFrom: 시트 이름·형식을 정할 파일 이름 (사본을 읽어도 원본 이름으로 열어 시트 이름이 사본 이름으로 바뀌지 않게) */
+  const loadFile = (filePath, nameFrom = filePath) => {
     try {
-      return openWorkbook(fs.readFileSync(filePath), path.basename(filePath));
+      return openWorkbook(fs.readFileSync(filePath), path.basename(nameFrom));
     } catch (error) {
       if (error instanceof XlsxError) throw new ToolError(`${path.basename(filePath)}: ${error.message}`);
       throw error;
@@ -172,7 +173,7 @@ export const createSheetTools = ({ userDataDir, launch, live = true }) => {
       return `${result.text}`;
     }
     const copy = existingCopy(target.path);
-    const text = runCommand(loadFile(copy || target.path), name, args, { name: target.title }).text;
+    const text = runCommand(loadFile(copy || target.path, target.path), name, args, { name: target.title }).text;
     return copy ? `${text}\n(앞서 고친 사본에서 읽었어요: ${copy})` : text;
   };
 
@@ -206,12 +207,20 @@ export const createSheetTools = ({ userDataDir, launch, live = true }) => {
   const editFile = (target, name, args) => {
     const copy = existingCopy(target.path);
     const source = copy || target.path;
-    const wb = loadFile(source);
+    const wb = loadFile(source, target.path);
     const result = runCommand(wb, name, args, { name: target.title });
     const output = copy || workingCopyPath(target.path);
-    fs.writeFileSync(output, saveWorkbook(wb, isCsvPath(output) ? "csv" : "xlsx"));
+    let warning = "";
+    if (isCsvPath(output)) {
+      // CSV는 첫 시트의 값만 담는다: 시트·그림·차트처럼 담을 수 없는 일은 성공이라 답하지 않고 막는다
+      const losses = csvLosses(wb);
+      const blocked = losses.filter((item) => /^시트 |그림·차트/.test(item));
+      if (blocked.length) throw new ToolError(`CSV 파일에는 ${blocked.join(", ")}을(를) 저장할 수 없어서 아무것도 저장하지 않았어요. xlsx 파일에서 고치거나, create_workbook으로 xlsx를 새로 만들어 주세요.`);
+      if (losses.length) warning = `\n(주의: CSV라서 ${losses.join(", ")}은(는) 저장되지 않았어요. 값만 남아요.)`;
+    }
+    fs.writeFileSync(output, saveWorkbook(wb, isCsvPath(output) ? "csv" : /\.xlsm$/i.test(output) ? "xlsm" : "xlsx"));
     if (!samePath(output, target.path)) workingCopies.set(copyKey(target.path), output);
-    return `${result.text}\n→ wesheet를 켤 수 없어 파일에 바로 고쳤어요. 원본은 그대로 두고 ${copy ? "앞서 만든 사본에 이어서" : "새 파일에"} 저장했어요: ${output}\n(원본 경로로 이어서 고치거나 읽어도 이 사본을 써요.)`;
+    return `${result.text}${warning}\n→ wesheet를 켤 수 없어 파일에 바로 고쳤어요. 원본은 그대로 두고 ${copy ? "앞서 만든 사본에 이어서" : "새 파일에"} 저장했어요: ${output}\n(원본 경로로 이어서 고치거나 읽어도 이 사본을 써요.)`;
   };
 
   const editCommand = async (name, args) => {
@@ -281,6 +290,9 @@ export const createSheetTools = ({ userDataDir, launch, live = true }) => {
       if (!folders().some((root) => isInside(path.resolve(root), filePath))) throw new ToolError(`AI가 볼 수 있는 폴더 안에만 새 파일을 만들 수 있어요: ${filePath}\n${FOLDER_HELP}`);
       if (fs.existsSync(filePath)) throw new ToolError(`이미 있는 파일이에요 (덮어쓰지 않아요): ${filePath}`);
       const list = Array.isArray(sheets) && sheets.length ? sheets : [{ name: "Sheet1" }];
+      list.forEach((spec, index) => {
+        if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new ToolError(`sheets[${index}]은 { name, values } 꼴의 객체여야 해요.`);
+      });
       const wb = createBlankWorkbook({ sheetName: "Sheet1", title: title || name });
       wb.begin("create");
       list.forEach((spec, index) => {
@@ -323,13 +335,34 @@ export const createSheetTools = ({ userDataDir, launch, live = true }) => {
 
     save_workbook: async ({ path: input, save_as: saveAs } = {}) => {
       const target = await resolveInput(input);
+      if (target.tab === null && saveAs && target.path) {
+        // 앱이 꺼져 있어도 save_as는 무시하지 않는다: 고친 사본(없으면 원본)을 새 이름으로 쓴다 (이미 있는 파일은 덮어쓰지 않는다)
+        let out = path.isAbsolute(saveAs) ? path.normalize(saveAs) : path.resolve(path.dirname(target.path), saveAs);
+        if (!/\.(xlsx|xlsm|csv|tsv)$/i.test(out)) out += ".xlsx";
+        if (!folders().some((root) => isInside(path.resolve(root), out))) throw new ToolError(`AI가 볼 수 있는 폴더 안에만 저장할 수 있어요: ${out}\n${FOLDER_HELP}`);
+        if (fs.existsSync(out)) throw new ToolError(`이미 있는 파일이에요 (덮어쓰지 않아요): ${out}`);
+        const wb = loadFile(existingCopy(target.path) || target.path, target.path);
+        const format = /\.csv$/i.test(out) ? "csv" : /\.tsv$/i.test(out) ? "tsv" : /\.xlsm$/i.test(out) ? "xlsm" : "xlsx";
+        const notice = macroLossNotice(wb, format);
+        if (notice) throw new ToolError(notice);
+        let note = "";
+        if (format === "csv" || format === "tsv") {
+          const losses = csvLosses(wb);
+          const blocked = losses.filter((item) => /^시트 |그림·차트/.test(item));
+          if (blocked.length) throw new ToolError(`CSV 파일에는 ${blocked.join(", ")}을(를) 저장할 수 없어서 아무것도 저장하지 않았어요. xlsx로 저장해 주세요.`);
+          if (losses.length) note = ` (CSV라 ${losses.join(", ")}은(는) 저장되지 않았어요)`;
+        }
+        fs.mkdirSync(path.dirname(out), { recursive: true });
+        fs.writeFileSync(out, saveWorkbook(wb, format === "tsv" ? "csv" : format, { delimiter: format === "tsv" ? "\t" : format === "csv" && wb.csv?.delimiter === "\t" ? "," : null }), { flag: "wx" });
+        return `저장했어요: ${out}${note}`;
+      }
       if (target.tab === null) {
         const copy = target.path ? existingCopy(target.path) : null;
         return copy ? `앱에 열려 있지 않은 파일이에요. 고친 내용은 이미 이 파일에 저장되어 있어요: ${copy}` : "앱에 열려 있지 않은 파일이에요. 고친 내용은 이미 'AI 수정' 파일에 있어요.";
       }
       let as = null;
       if (saveAs) {
-        as = path.isAbsolute(saveAs) ? path.normalize(saveAs) : path.resolve(path.dirname(target.path || folders()[0] || "."), saveAs);
+        as = path.isAbsolute(saveAs) ? path.normalize(saveAs) : path.resolve(target.path ? path.dirname(target.path) : folders()[0] || ".", saveAs);
         if (!/\.(xlsx|xlsm|csv|tsv)$/i.test(as)) as += ".xlsx";
         if (!folders().some((root) => isInside(path.resolve(root), as)) && !samePath(as, target.path)) throw new ToolError(`AI가 볼 수 있는 폴더 안에만 저장할 수 있어요: ${as}\n${FOLDER_HELP}`);
         if (fs.existsSync(as) && !samePath(as, target.path)) throw new ToolError(`이미 있는 파일이에요 (덮어쓰지 않아요): ${as}`);

@@ -19,7 +19,7 @@ import { sheetPages } from "./print/document.js";
 import { nextLayout, waitForResources } from "./print/pages.js";
 import { ChartSheetView } from "./lib/charts.jsx";
 import FilterMenu from "./components/FilterMenu.jsx";
-import { SizeDialog, SortDialog } from "./components/Dialogs.jsx";
+import { ShortcutsDialog, SizeDialog, SortDialog } from "./components/Dialogs.jsx";
 import ChartDialog from "./components/ChartDialog.jsx";
 import { imageFileBytes, pickImageFile } from "./lib/pictures.jsx";
 import { addChart, addPicture, anchorRect, arrangeObject, chartDataRange, chartSpecOf, currentRegion, deleteObject, sheetObjects, setObjectRect, updateChart } from "../xlsx/objects.js";
@@ -332,19 +332,56 @@ const App = () => {
           }
         }
       }
+      if (fmt === "xlsx" && !quiet && current.hasMacros()) {
+        const answer = await api.ask({
+          message: "xlsx로 저장하면 매크로가 사라져요.",
+          detail: "이 파일에는 매크로(VBA)가 들어 있어요. 매크로를 지키려면 xlsm으로 저장해 주세요.",
+          buttons: ["매크로 없이 저장", "xlsm으로 저장", "취소"],
+          type: "warning",
+        });
+        if (answer === 2) return null;
+        if (answer === 1) {
+          const other = await api.pickSavePath({ suggestedName: title.replace(/\.[^.]+$/, ""), format: "xlsm" });
+          if (!other) return null;
+          destination = other;
+          fmt = other.split(".").pop().toLowerCase();
+        }
+      }
+      if (quiet) {
+        // 묻지 않는 저장(AI)은 매크로를 조용히 지우지 않고 거절한다
+        const notice = current.macroLossNotice(fmt);
+        if (notice) {
+          flash(notice, "error");
+          return { error: notice };
+        }
+      }
       let bytes;
+      // 저장하는 동안 새로 고친 내용은 저장된 것으로 치지 않도록, 바이트를 만드는 순간의 상태를 기억한다
+      const savedVersion = current.version;
       try {
         bytes = current.toBytes(fmt);
       } catch (error) {
         flash(`저장할 내용을 만들지 못했어요: ${errorText(error)}`, "error");
         return { error: errorText(error) };
       }
-      const result = await api.save({ bytes, target: destination });
+      let result = await api.save({ bytes, target: destination });
+      if (result.conflict && !quiet) {
+        // 열 때와 달라진 파일: 덮어쓸지, 다른 이름으로 둘 다 남길지, 그만둘지 묻는다
+        const answer = await api.ask({
+          message: "다른 프로그램에서 이 파일을 고쳤어요.",
+          detail: "지금 저장하면 그 프로그램에서 고친 내용이 사라져요. 다른 이름으로 저장하면 두 내용을 모두 남길 수 있어요.",
+          buttons: ["덮어쓰기", "다른 이름으로 저장", "취소"],
+          type: "warning",
+        });
+        if (answer === 2) return null;
+        if (answer === 1) return save({ saveAs: true });
+        result = await api.save({ bytes, target: destination, force: true });
+      }
       if (result.error) {
         flash(result.error, "error");
         return result;
       }
-      current.markSaved();
+      current.markSaved(savedVersion);
       setFilePath(result.filePath);
       setName(result.name);
       setFormat(fmt);
@@ -610,7 +647,7 @@ const App = () => {
     async (command, value) => {
       const { doc: current, wb: book, sheet: target, selection: sel } = state.current;
       if (!current || !target) {
-        if (command === "help:shortcuts") flash("Ctrl+N 새 시트 · Ctrl+O 열기");
+        if (command === "help:shortcuts") setDialog({ kind: "shortcuts" });
         return null;
       }
       // 차트 시트를 보는 동안에는 보이지 않는 시트를 고치지 않는다
@@ -993,8 +1030,8 @@ const App = () => {
         case "ai:log":
           return setAiOpen(true);
         case "help:shortcuts":
-          // 웹판은 Ctrl+9·Ctrl+PgDn을 브라우저가 먼저 가져가므로 메뉴를 알린다
-          return flash(`F2 칸 고치기 · F4 $ 고정 · Ctrl+Enter 고른 칸 모두에 · Alt+= 자동 합계 · Ctrl+방향키 데이터 끝 · Shift+Space 행·Ctrl+Space 열 고르기 · Ctrl+D 아래로 채우기 · Ctrl+Shift+V 값만 붙여넣기 · Ctrl+; 날짜 · Ctrl+Shift+; 시각 · ${api.web ? "행 숨기기·다음 시트는 행·열 메뉴" : "Ctrl+9 행 숨기기 · Ctrl+PgDn 다음 시트"} · Alt+Enter 칸 안 줄 바꿈`);
+          // 웹판은 Ctrl+9·Ctrl+PgDn을 브라우저가 먼저 가져가므로 표에 대체 길을 함께 적는다
+          return setDialog({ kind: "shortcuts" });
         default:
           if (command.startsWith("numfmt:")) return format({ numFmt: ops.NUMBER_FORMATS[command.slice(7)] || "General" });
           return null;
@@ -1405,6 +1442,7 @@ const App = () => {
             <AiPanel connected={aiConnected} folders={aiFolders} log={aiLog} onClose={() => setAiOpen(false)} onConnect={(action) => api.menu(action)} onUndo={() => {}} />
           </div>
         )}
+        {dialog?.kind === "shortcuts" && <ShortcutsDialog web={!!api.web} mod={api.platform === "darwin" ? "Cmd" : "Ctrl"} onClose={() => { setDialog(null); focusGrid(); }} />}
         {notice && (
           <div className={`notice is-${notice.kind}`} role="status">
             {notice.message}
@@ -1552,6 +1590,7 @@ const App = () => {
           {zoom}%
         </button>
       </footer>
+      {dialog?.kind === "shortcuts" && <ShortcutsDialog web={!!api.web} mod={api.platform === "darwin" ? "Cmd" : "Ctrl"} onClose={() => { setDialog(null); focusGrid(); }} />}
       {dialog && sheet && (dialog.kind === "col" || dialog.kind === "row") && (
         <SizeDialog
           kind={dialog.kind}

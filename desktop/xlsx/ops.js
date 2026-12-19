@@ -114,9 +114,11 @@ const putFormula = (wb, sheet, row, col, formula, { s } = {}) => {
 };
 
 /** 날짜·백분율 같은 형식이 필요하면 모양 번호를 바꿔 돌려준다 (일반 형식일 때만) */
-const withFormat = (wb, s, code) => {
+const withFormat = (wb, s, code, { replaceNumber = false } = {}) => {
   const look = wb.styles.look(s);
-  if (formatKind(look.numFmt) !== "general") return s;
+  const kind = formatKind(look.numFmt);
+  // 사람이 날짜·백분율을 쳤으면 숫자·통화 서식 칸도 그 서식으로 바꾼다 (안 그러면 46,375나 0.50으로 보인다)
+  if (kind !== "general" && !(replaceNumber && (kind === "number" || kind === "currency"))) return s;
   return wb.stylesForEdit().derive(s, { numFmt: code });
 };
 
@@ -127,7 +129,7 @@ const withFormat = (wb, s, code) => {
  * 앞자리 0("010…", "00123")과 16자리 넘는 숫자는 글자로 두고, 1-2 같은 것을 날짜로 바꾸지 않는다(YYYY-MM-DD 꼴만 날짜).
  * @returns {{ formula?: string, value?: any, format?: string }}
  */
-export const parseInput = (text, { textFormat = false, date1904 = false } = {}) => {
+export const parseInput = (text, { textFormat = false, date1904 = false, percentFormat = false } = {}) => {
   const raw = String(text ?? "");
   if (textFormat) return { value: raw };
   const trimmed = raw.trim();
@@ -143,9 +145,17 @@ export const parseInput = (text, { textFormat = false, date1904 = false } = {}) 
     const digits = trimmed.replace(/[^\d]/g, "");
     if (/^[+-]?0\d/.test(trimmed) || digits.length > 15) return { value: raw };
     const number = Number(trimmed.replace(/,/g, ""));
+    if (!Number.isFinite(number)) return { value: raw };
+    // 백분율 서식 칸: 엑셀의 '자동 백분율 입력'처럼 5는 5%, 0.1은 10%로 읽는다
+    if (percentFormat) return { value: Math.abs(number) >= 1 ? number / 100 : number };
     return trimmed.includes(",") ? { value: number, format: "#,##0" } : { value: number };
   }
-  if (/^[+-]?\d+(\.\d+)?[eE][+-]?\d+$/.test(trimmed)) return { value: Number(trimmed) };
+  if (/^[+-]?\d+(\.\d+)?[eE][+-]?\d+$/.test(trimmed)) {
+    const number = Number(trimmed);
+    // 1e400처럼 너무 큰 수는 글자로 둔다 (Infinity가 되어 CSV에서 빈 칸이 되지 않게)
+    if (!Number.isFinite(number)) return { value: raw };
+    return { value: percentFormat && Math.abs(number) >= 1 ? number / 100 : number };
+  }
   const serial = parseDateText(trimmed, date1904);
   if (serial !== null) {
     const hasDate = /\d{4}/.test(trimmed);
@@ -160,8 +170,9 @@ export const setCellInput = (wb, sheet, row, col, text) => {
   const reason = blockedReason(sheet, row, col);
   if (reason) throw new OpError(reason);
   let s = styleFor(sheet, row, col);
-  const textFormat = formatKind(wb.styles.look(s).numFmt) === "text";
-  const parsed = parseInput(text, { textFormat, date1904: wb.date1904 });
+  const kind = formatKind(wb.styles.look(s).numFmt);
+  const textFormat = kind === "text";
+  const parsed = parseInput(text, { textFormat, date1904: wb.date1904, percentFormat: kind === "percent" });
   if (parsed.formula !== undefined) {
     try {
       parseFormula(parsed.formula);
@@ -171,7 +182,7 @@ export const setCellInput = (wb, sheet, row, col, text) => {
     putFormula(wb, sheet, row, col, parsed.formula, { s });
     return;
   }
-  if (parsed.format) s = withFormat(wb, s, parsed.format);
+  if (parsed.format) s = withFormat(wb, s, parsed.format, { replaceNumber: ["date", "time", "datetime", "percent"].includes(formatKind(parsed.format)) });
   putValue(wb, sheet, row, col, parsed.value, { s });
 };
 
@@ -478,13 +489,14 @@ export const pasteText = (wb, sheet, top, left, rows, { formulas = true } = {}) 
       const reason = blockedReason(sheet, row, col);
       if (reason) throw new OpError(reason);
       let s = styleFor(sheet, row, col);
-      const parsed = parseInput(text, { textFormat: formatKind(wb.styles.look(s).numFmt) === "text", date1904: wb.date1904 });
+      const kind = formatKind(wb.styles.look(s).numFmt);
+      const parsed = parseInput(text, { textFormat: kind === "text", date1904: wb.date1904, percentFormat: kind === "percent" });
       if (parsed.formula !== undefined) {
         // 값만 붙여넣기(formulas: false)는 "=…" 글도 글자로
         if (formulas && checkFormulaSafety(parsed.formula).ok) putFormula(wb, sheet, row, col, parsed.formula, { s });
         else putValue(wb, sheet, row, col, text, { s });
       } else {
-        if (parsed.format) s = withFormat(wb, s, parsed.format);
+        if (parsed.format) s = withFormat(wb, s, parsed.format, { replaceNumber: ["date", "time", "datetime", "percent"].includes(formatKind(parsed.format)) });
         putValue(wb, sheet, row, col, parsed.value, { s });
       }
       count += 1;

@@ -5,7 +5,7 @@ import { cp949Unencodable, csvCellValue, decodeCsvBytes, detectDelimiter, detect
 import { formatKind, formatValue } from "./numfmt.js";
 import { FormulaError } from "./formula/evaluate.js";
 import { recalculate } from "./calc.js";
-import { relKind } from "./parts.js";
+import { Package, relKind, relsPathOf } from "./parts.js";
 
 export const SHEET_EXTENSIONS = ["xlsx", "xlsm", "csv", "tsv"];
 export const isSheetPath = (filePath) => /\.(xlsx|xlsm|csv|tsv)$/i.test(filePath || "");
@@ -124,9 +124,50 @@ const csvEncoding = (wb) => wb.csv?.encoding || "utf-8-bom";
  * @param {"xlsx"|"csv"} format csv면 보이는 첫 시트의 값만 (CSV로 연 파일은 원래 인코딩·줄 끝·고치지 않은 칸의 글을 지키고,
  *   새로 쓴 글자 앞 = + - @ 는 ' 를 붙여 수식으로 읽히지 않게. 그 밖에는 UTF-8 BOM)
  */
-export const saveWorkbook = (wb, format = wb.kind === "csv" ? "csv" : "xlsx", { sheet = null, delimiter = null } = {}) => {
-  if (format !== "csv") return wb.toBytes();
+export const saveWorkbook = (wb, format = wb.kind === "csv" ? "csv" : wb.kind === "xlsm" ? "xlsm" : "xlsx", { sheet = null, delimiter = null } = {}) => {
+  if (format !== "csv") return matchKind(wb.toBytes(), wb, format);
   return encodeCsvAs(csvText(wb, { sheet, delimiter }), csvEncoding(wb)).bytes;
+};
+
+const MAIN_TYPE = {
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+  xlsm: "application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+};
+
+/** 매크로(VBA)가 든 통합 문서인가 */
+export const hasMacros = (wb) => wb.pkg.rels(wb.path).some((rel) => relKind(rel.type) === "vbaProject");
+
+/** 묻지 않고 저장하는 길(AI 저장)에서 매크로를 잃게 되면 거절하는 쉬운 말 (아니면 빈 글) */
+export const macroLossNotice = (wb, format) =>
+  format === "xlsx" && hasMacros(wb) ? "이 파일에는 매크로(VBA)가 들어 있어서 xlsx로 저장하면 매크로가 사라져요. 아무것도 저장하지 않았어요. xlsm 이름으로 저장해 주세요." : "";
+
+/**
+ * 저장할 확장자(xlsx·xlsm)에 본문 형식을 맞춘다. 엑셀은 확장자와 본문 형식이 어긋난 파일을 열지 않는다.
+ * xlsx로 저장하면 매크로(vbaProject)는 버린다. 이미 맞으면 바이트를 그대로 돌려준다.
+ */
+const matchKind = (bytes, wb, format) => {
+  if (format !== "xlsx" && format !== "xlsm") return bytes;
+  const macro = /macroEnabled/i.test(wb.pkg.contentType(wb.path) || "");
+  const needsStrip = format === "xlsx" && hasMacros(wb);
+  if (format === "xlsm" ? macro : !macro && !needsStrip) return bytes;
+  // 템플릿(xltx)은 건드리지 않는다
+  if (/template/i.test(wb.pkg.contentType(wb.path) || "")) return bytes;
+  const pkg = Package.load(bytes);
+  pkg.setContentType(wb.path, MAIN_TYPE[format]);
+  if (format === "xlsx") {
+    for (const rel of pkg.rels(wb.path)) {
+      const kind = relKind(rel.type);
+      if (kind !== "vbaProject" && kind !== "vbaProjectSignature") continue;
+      pkg.removeRel(wb.path, rel.id);
+      if (rel.path) {
+        pkg.remove(rel.path);
+        pkg.removeContentType(rel.path);
+        // 매크로 부품이 거느린 관계 파일(서명 등)도 함께
+        pkg.remove(relsPathOf(rel.path));
+      }
+    }
+  }
+  return pkg.toBytes();
 };
 
 /** CSV로 저장하면 사라지는 것들 (저장 전에 알린다) */

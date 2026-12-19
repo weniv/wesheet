@@ -234,3 +234,73 @@ test("사용 안내 파일: 수식이 계산되고 다시 열 수 있다", () =>
   assert.equal(again.sheet("예시").value(5, 5), 405 + 333 + 431 + 307);
   assert.deepEqual(again.sheet("예시").meta.freeze, { rows: 1, cols: 0 });
 });
+
+test("풀면 한도를 넘는 zip(zip 폭탄)은 풀기 전에 '너무 커요'로 거절한다", async () => {
+  const { Package } = await import("../desktop/xlsx/parts.js");
+  const { zipSync, strToU8 } = await import("fflate");
+  const bomb = zipSync({ "a.xml": new Uint8Array(200_000), "b.xml": new Uint8Array(200_000) });
+  assert.ok(bomb.length < 2000, "작게 압축된다");
+  assert.throws(() => Package.load(bomb, { maxUnzippedBytes: 300_000 }), (error) => error.code === "TOO_BIG" && /너무 커요/.test(error.message));
+  assert.doesNotThrow(() => Package.load(bomb, { maxUnzippedBytes: 500_000 }));
+  assert.throws(() => Package.load(strToU8("zip 아님")), (error) => error.code === "NOT_XLSX");
+});
+
+test("2차 R4: 첫 행(규칙 범위의 왼쪽 위 칸)을 지워도 조건부 서식·데이터 유효성 수식이 #REF!가 되지 않고 저장 뒤에도 같다", () => {
+  const files = unzipSync(excelLike());
+  const sheetXml = strFromU8(files["xl/worksheets/sheet1.xml"]);
+  const extra =
+    '<conditionalFormatting sqref="D1:D9"><cfRule type="expression" priority="9" dxfId="0"><formula>COUNTIF($D$1:$D$9,D1)&gt;1</formula></cfRule></conditionalFormatting>';
+  assert.match(sheetXml, /<\/conditionalFormatting>/);
+  files["xl/worksheets/sheet1.xml"] = strToU8(sheetXml.replace("</conditionalFormatting>", `</conditionalFormatting>${extra}`));
+  const wb = openWorkbook(zipSync(files), "a.xlsx");
+  run(wb, "delete_rows", { sheet: "점수", from: 1, to: 1 });
+  const xml = strFromU8(unzipSync(saveWorkbook(wb, "xlsx"))["xl/worksheets/sheet1.xml"]);
+  assert.match(xml, /conditionalFormatting sqref="D1:D8"/);
+  assert.match(xml, /<formula>COUNTIF\(\$D\$1:\$D\$8,D1\)&gt;1<\/formula>/);
+  assert.doesNotMatch(xml, /#REF!/);
+});
+
+test("2차 R11: 행을 넣으면 하이퍼링크의 문서 안 이동 주소(location)도 함께 옮겨진다", () => {
+  const files = unzipSync(excelLike());
+  const sheetXml = strFromU8(files["xl/worksheets/sheet1.xml"]);
+  files["xl/worksheets/sheet1.xml"] = strToU8(sheetXml.replace("</worksheet>", '<hyperlinks><hyperlink ref="D1" location="점수!B3" display="가기"/></hyperlinks></worksheet>'));
+  const wb = openWorkbook(zipSync(files), "a.xlsx");
+  run(wb, "insert_rows", { sheet: "점수", before_row: 2, count: 1 });
+  const xml = strFromU8(unzipSync(saveWorkbook(wb, "xlsx"))["xl/worksheets/sheet1.xml"]);
+  assert.match(xml, /<hyperlink ref="D1" location="점수!B4"/);
+});
+
+test("3차 T1: 왼쪽 위 칸을 지워도 앞 행·앞 열을 가리키는 상대 참조는 #REF!가 되지 않고 글자 그대로 남는다", () => {
+  const make = (sqref, formula, dv) => {
+    const wb = createBlankWorkbook();
+    run(wb, "write_values", { start: "A1", values: [[1, 2, 3], [4, 5, 6], [7, 8, 9], [1, 2, 3]] });
+    const files = unzipSync(saveWorkbook(wb, "xlsx"));
+    const x = strFromU8(files["xl/worksheets/sheet1.xml"]);
+    const extra = `<conditionalFormatting sqref="${sqref}"><cfRule type="expression" priority="1"><formula>${formula}</formula></cfRule></conditionalFormatting>` +
+      (dv ? `<dataValidations count="1"><dataValidation type="list" sqref="${sqref}"><formula1>${dv}</formula1></dataValidation></dataValidations>` : "");
+    files["xl/worksheets/sheet1.xml"] = strToU8(x.replace(/(<pageMargins|<\/worksheet>)/, (m) => extra + m));
+    return openWorkbook(zipSync(files), "a.xlsx");
+  };
+  const saved = (wb) => strFromU8(unzipSync(saveWorkbook(wb, "xlsx"))["xl/worksheets/sheet1.xml"]);
+  const a = make("D2:D9", "$A2&gt;$A1", "OFFSET($A1,1,0)");
+  run(a, "delete_rows", { from: 2 });
+  const xa = saved(a);
+  assert.doesNotMatch(xa, /#REF!/);
+  assert.match(xa, /<formula>\$A2&gt;\$A1<\/formula>/);
+  assert.match(xa, /<formula1>OFFSET\(\$A1,1,0\)<\/formula1>/);
+  const b = make("B1:F1", "A1&lt;B1");
+  run(b, "delete_columns", { from: 2 });
+  const xb = saved(b);
+  assert.doesNotMatch(xb, /#REF!/);
+  assert.match(xb, /<formula>A1&lt;B1<\/formula>/);
+});
+
+test("4차: 규칙 범위의 왼쪽 위 칸을 지울 때 $ 범위 전체가 같이 지워지면 깨진 참조 대신 #REF!가 된다", async () => {
+  const { shiftFormula } = await import("../desktop/xlsx/formula/transform.js");
+  const base = { formulaSheet: "S", sheet: "S", keepRelative: true };
+  assert.equal(shiftFormula("$A$1:$A$3", { ...base, axis: "row", at: 0, count: -3 }), "#REF!");
+  assert.equal(shiftFormula("$A:$A", { ...base, axis: "col", at: 0, count: -1 }), "#REF!");
+  assert.equal(shiftFormula("SUM($B$2:$B$3)", { ...base, axis: "row", at: 1, count: -2 }), "SUM(#REF!)");
+  // 일부만 지워지면 남은 칸으로 접힌다
+  assert.equal(shiftFormula("$A$1:$A$5", { ...base, axis: "row", at: 0, count: -2 }), "$A$1:$A$3");
+});

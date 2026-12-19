@@ -122,6 +122,9 @@ export const relativeTarget = (sourcePath, partPath) => {
  * zip 묶음. 파일은 바이트로 들고 있다가, 고칠 XML만 parse()로 나무로 바꿔 쓴다.
  * 나무로 바꾼 파일은 저장할 때 다시 글로 쓴다 (고치지 않았으면 바이트 그대로).
  */
+/** 풀었을 때 크기의 합 한도 */
+export const MAX_UNZIPPED_BYTES = 1024 * 1024 * 1024;
+
 export class Package {
   constructor(files = new Map()) {
     /** 경로 → 바이트 (읽은 순서) */
@@ -130,15 +133,28 @@ export class Package {
     this.trees = new Map();
   }
 
-  static load(bytes) {
+  static load(bytes, { maxUnzippedBytes = MAX_UNZIPPED_BYTES } = {}) {
     const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     if (data[0] === 0xd0 && data[1] === 0xcf && data[2] === 0x11 && data[3] === 0xe0) {
       throw new XlsxError("암호가 걸린 파일이거나 옛 엑셀 형식(.xls)이에요. 엑셀에서 암호를 풀거나 .xlsx로 저장한 뒤 열어 주세요.", "OLD_XLS");
     }
     let entries;
+    let tooBig = false;
     try {
-      entries = unzipSync(data);
+      // 작게 압축된 파일이 수 GB로 풀리는 zip 폭탄을 풀기 전에 막는다 (압축 크기 제한은 따로 있다)
+      let total = 0;
+      entries = unzipSync(data, {
+        filter: (file) => {
+          total += file.originalSize;
+          if (total > maxUnzippedBytes) {
+            tooBig = true;
+            throw new Error("too big");
+          }
+          return true;
+        },
+      });
     } catch {
+      if (tooBig) throw new XlsxError("파일이 너무 커요. 풀면 1GB가 넘어서 열 수 없어요.", "TOO_BIG");
       throw new XlsxError(notZipReason(data) || "xlsx 파일이 아니에요 (zip으로 열리지 않아요).", "NOT_XLSX");
     }
     const files = new Map();

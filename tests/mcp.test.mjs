@@ -221,3 +221,60 @@ test("MCP(앱 없이): 차트·그림 넣기, 폴더 밖 그림은 거절", asyn
     env.cleanup();
   }
 });
+
+test("MCP(앱 없이): CSV에는 시트·차트를 저장할 수 없다고 막고, 수식은 값만 남는다고 알리며, 시트 이름은 그대로다", async () => {
+  const env = setup();
+  try {
+    const before = fs.readdirSync(env.docs).sort();
+    const sheetRefused = await env.call("add_sheet", { path: "연락처.csv", name: "메모" });
+    assert.equal(sheetRefused.error, true);
+    assert.match(sheetRefused.text, /CSV[\s\S]*저장할 수 없어서 아무것도 저장하지 않았어요/);
+    const chartRefused = await env.call("insert_chart", { path: "연락처.csv", data_range: "A1:B2" });
+    assert.equal(chartRefused.error, true);
+    assert.deepEqual(fs.readdirSync(env.docs).sort(), before, "사본을 만들지 않았다");
+    const warned = await env.ok("write_formulas", { path: "연락처.csv", cells: [{ cell: "C2", formula: "=LEN(A2)" }] });
+    assert.match(warned, /CSV라서 수식[^]*저장되지 않았어요/);
+    // 사본을 읽어도 시트 이름은 원본 이름 그대로
+    assert.match(await env.ok("describe_sheet", { path: "연락처.csv" }), /'연락처'/);
+    assert.doesNotMatch(await env.ok("describe_sheet", { path: "연락처.csv" }), /'연락처 \(AI 수정\)'/);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("MCP: 잘못된 입력은 영어 내부 오류 없이 한국어로 알린다 (sheets 항목 null, params null)", async () => {
+  const env = setup();
+  try {
+    const bad = await env.call("create_workbook", { title: "x", sheets: [null] });
+    assert.equal(bad.error, true);
+    assert.match(bad.text, /sheets\[0\]은 .*객체/);
+    assert.doesNotMatch(bad.text, /Cannot read/);
+    assert.equal(fs.readdirSync(env.docs).some((name) => /^x/.test(name)), false);
+    await env.server.handle({ jsonrpc: "2.0", id: 900, method: "tools/call", params: null });
+    const result = env.messages.find((message) => message.id === 900).result;
+    assert.equal(result.isError, true);
+    assert.doesNotMatch(result.content[0].text, /Cannot|undefined of/);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("2차 R6: 앱이 꺼져 있어도 save_workbook의 save_as를 지켜 새 파일로 쓰고, 이미 있는 파일은 덮어쓰지 않는다", async () => {
+  const env = setup();
+  try {
+    await env.ok("write_values", { path: "명단.xlsx", start: "E1", values: [["추가"]] });
+    const answer = await env.ok("save_workbook", { path: "명단.xlsx", save_as: "복사본.csv" });
+    assert.match(answer, /복사본\.csv/);
+    const out = path.join(env.docs, "복사본.csv");
+    assert.ok(fs.existsSync(out), "save_as 파일이 만들어진다");
+    assert.match(fs.readFileSync(out, "utf8"), /김하늘/);
+    const again = await env.call("save_workbook", { path: "명단.xlsx", save_as: "복사본.csv" });
+    assert.equal(again.error, true);
+    assert.match(again.text, /덮어쓰지/);
+    const xlsx = await env.ok("save_workbook", { path: "명단.xlsx", save_as: "다른이름.xlsx" });
+    assert.match(xlsx, /다른이름\.xlsx/);
+    assert.ok(load(path.join(env.docs, "다른이름.xlsx")).sheets.length >= 1);
+  } finally {
+    env.cleanup();
+  }
+});

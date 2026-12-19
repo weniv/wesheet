@@ -2082,3 +2082,41 @@ button:disabled {
   color: var(--primaryA11y);
   font-weight: 600;
 }
+
+.shortcuts-dialog {
+  max-height: calc(100vh - 24vh);
+  overflow: auto;
+}
+
+.shortcuts-body {
+  gap: 14px;
+}
+
+.shortcuts-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.shortcuts-table caption {
+  padding-bottom: 4px;
+  text-align: left;
+  font-weight: 600;
+}
+
+.shortcuts-table th,
+.shortcuts-table td {
+  padding: 3px 0;
+  text-align: left;
+  font-weight: 400;
+  vertical-align: top;
+}
+
+.shortcuts-table th {
+  width: 44%;
+  padding-right: 12px;
+}
+
+.shortcuts-table kbd {
+  font: inherit;
+  color: var(--grayLv3A11y);
+}

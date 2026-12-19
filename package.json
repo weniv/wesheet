@@ -1,7 +1,7 @@
 {
   "name": "wesheet",
   "private": true,
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "스프레드시트 편집기 — AI(Claude·ChatGPT)가 시트를 고치는 모습을 그대로 보며 함께 쓰는 표 계산",
   "author": "WENIV",
   "license": "MIT",

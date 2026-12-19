@@ -21,7 +21,8 @@ const pickSheet = (wb, value, context = {}) => {
     if (!active?.isWorksheet) throw new OpError("시트를 정해 주세요 (sheet).");
     return active;
   }
-  const sheet = typeof value === "number" || /^\d+$/.test(String(value)) ? wb.sheets[Number(value) - 1] : wb.sheet(String(value));
+  // 글자는 먼저 이름으로 찾는다 ("2026"이라는 이름의 시트). 이름이 없을 때만 숫자 글자를 순번으로 읽는다
+  const sheet = typeof value === "number" ? wb.sheets[value - 1] : wb.sheet(String(value)) || (/^\d+$/.test(String(value)) ? wb.sheets[Number(value) - 1] : undefined);
   if (!sheet) throw new OpError(`'${value}' 시트가 없어요. 시트: ${wb.sheets.map((item) => `'${item.name}'`).join(", ")}`);
   if (!sheet.isWorksheet) throw new OpError(`'${sheet.name}'은(는) 차트 시트라 고칠 수 없어요.`);
   return sheet;

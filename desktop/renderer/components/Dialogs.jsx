@@ -131,3 +131,82 @@ export const SortDialog = ({ range, header: initialHeader, headerNames, activeCo
     </Dialog>
   );
 };
+
+/** 단축키 표 (도움말 → 단축키). 웹판은 브라우저가 먼저 가져가는 키 대신 쓸 길을 함께 적는다 */
+export const shortcutRows = ({ web, mod }) => [
+  ["파일", [
+    [web ? "Alt+N" : `${mod}+N`, web ? "새 시트 (브라우저가 Ctrl+N을 먼저 가져가요)" : "새 시트"],
+    [`${mod}+O`, "열기"],
+    [`${mod}+S`, "저장"],
+    [`${mod}+Shift+S`, "다른 이름으로 저장"],
+    [`${mod}+P`, "인쇄"],
+  ]],
+  ["칸 고치기", [
+    ["F2", "칸 안에서 고치기"],
+    ["Alt+Enter", "칸 안에서 줄 바꿈"],
+    ["F4", "수식에서 $ 고정 바꾸기"],
+    [`${mod}+Enter`, "고른 칸 모두에 같은 내용 넣기"],
+    [`${mod}+D`, "아래로 채우기"],
+    [`${mod}+;`, "오늘 날짜 넣기"],
+    [`${mod}+Shift+;`, "지금 시각 넣기"],
+    ["Alt+=", "자동 합계"],
+    [`${mod}+Shift+V`, "값만 붙여넣기"],
+    [`${mod}+Z / ${mod}+Y`, "실행 취소 / 다시 실행"],
+  ]],
+  ["이동·고르기", [
+    [`${mod}+방향키`, "데이터 끝으로 이동"],
+    ["Shift+Space", "행 고르기"],
+    [mod === "Cmd" ? "Ctrl+Space" : `${mod}+Space`, mod === "Cmd" ? "열 고르기 (입력기와 겹치면 열 머리를 눌러요)" : "열 고르기"],
+    [web ? "행·열 메뉴 → 다음 시트·이전 시트" : mod === "Cmd" ? "아래쪽 시트 탭 · 행·열 메뉴" : `${mod}+PgDn / ${mod}+PgUp`, web ? "시트 옮기기 (브라우저가 Ctrl+PgDn을 먼저 가져가요)" : mod === "Cmd" ? "시트 옮기기 (맥 노트북에는 PgDn 키가 없어요)" : "다음 시트 / 이전 시트"],
+    [web ? "행·열 메뉴 → 행 숨기기" : `${mod}+9`, web ? "행 숨기기 (브라우저가 Ctrl+9를 먼저 가져가요)" : "행 숨기기"],
+  ]],
+];
+
+export const ShortcutsDialog = ({ web = false, mod = "Ctrl", onClose }) => {
+  const ref = useRef(null);
+  useEffect(() => {
+    ref.current?.querySelector("button")?.focus();
+  }, []);
+  return (
+    <div className="dialog-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <div
+        ref={ref}
+        className="dialog is-wide shortcuts-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="단축키"
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Escape") {
+            event.preventDefault();
+            onClose();
+          }
+        }}
+      >
+        <h2 className="dialog-title">단축키</h2>
+        <div className="dialog-body shortcuts-body">
+          {shortcutRows({ web, mod }).map(([group, rows]) => (
+            <table key={group} className="shortcuts-table">
+              <caption>{group}</caption>
+              <tbody>
+                {rows.map(([keys, label]) => (
+                  <tr key={keys + label}>
+                    <th scope="row">
+                      <kbd>{keys}</kbd>
+                    </th>
+                    <td>{label}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ))}
+        </div>
+        <div className="dialog-actions">
+          <button type="button" className="button small primary" onClick={onClose}>
+            닫기
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

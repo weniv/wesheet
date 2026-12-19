@@ -483,7 +483,9 @@ const createServer = ({ userDataDir, appDir, live = true, write }) => {
     return loading;
   };
 
-  const callTool = async ({ name, arguments: args = {} } = {}) => {
+  const callTool = async (params) => {
+    // params가 null이어도 영어 내부 오류가 아니라 '알 수 없는 도구'로 답한다
+    const { name, arguments: args = {} } = params && typeof params === "object" ? params : {};
     if (!TOOLS.some((tool) => tool.name === name)) return { content: [{ type: "text", text: `알 수 없는 도구: ${name}` }], isError: true };
     let module;
     try {

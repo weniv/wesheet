@@ -270,7 +270,16 @@ window.wsheetHost = {
   ready: (win, hasDoc) => {
     const tab = tabOf(win);
     if (!tab) return;
-    tab.hasDoc = hasDoc || tab.hasDoc;
+    if (hasDoc) {
+      tab.hasDoc = true;
+      return;
+    }
+    // 열기에 실패해 시작 화면으로 돌아왔다: 파일 정보를 놓아야 같은 파일을 다시 열 때 고장난 탭이 앞으로 나오지 않고,
+    // 이 탭이 손대지 않은 시작 화면으로 다시 쓰인다
+    if (tab.hasDoc && tab.attached && !tab.dirty) {
+      Object.assign(tab, { name: null, handle: null, hasDoc: false });
+      sendTabs();
+    }
   },
   setDirty: (win, dirty) => {
     const tab = tabOf(win);

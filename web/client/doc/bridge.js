@@ -222,7 +222,11 @@ window.wsheet = {
     return initial;
   },
   ready: (hasDoc, loadId) => {
-    if (loadId === undefined || loadId === doc.loadId) host.ready(window, !!hasDoc);
+    if (loadId === undefined || loadId === doc.loadId) {
+      // 열기에 실패했으면 쥐고 있던 파일 핸들도 놓는다
+      if (!hasDoc) doc.handle = null;
+      host.ready(window, !!hasDoc);
+    }
   },
   setDirty: (dirty) => host.setDirty(window, !!dirty),
   setName: (name) => {

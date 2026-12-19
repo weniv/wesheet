@@ -14,7 +14,9 @@ const BASE = (process.env.WEB_CHECK_BASE || "").replace(/\/+$/, "");
 const server = BASE ? null : await preview({ configFile, preview: { host: "127.0.0.1", port: 0, open: false } });
 const origin = BASE || `http://127.0.0.1:${server.httpServer.address().port}`;
 try {
-  for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
+  // WEB_CHECK_ENGINES=chromium 처럼 줄여 돌릴 수 있다 (기본은 셋 다)
+  const only = (process.env.WEB_CHECK_ENGINES || "").split(",").filter(Boolean);
+  for (const [name, engine] of Object.entries({ chromium, firefox, webkit }).filter(([key]) => !only.length || only.includes(key))) {
     const browser = await engine.launch();
     try {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -77,6 +79,35 @@ try {
         await page.keyboard.press("Escape");
         await doc.locator("body").evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         assert.ok(await inGrid(), "메뉴를 닫으면 키보드는 표에");
+      }
+      // 도움말 → 단축키는 읽을 수 있는 표 대화상자로 뜨고 Esc로 닫힌다 (wesheet 웹판)
+      if (!mainApp && (await page.evaluate(() => typeof window.wsheetHost?.openEntries === "function"))) {
+        await page.locator(".menubar-item").filter({ hasText: /^도움말$/ }).click();
+        await page.locator(".menu-item").filter({ hasText: /^단축키/ }).click();
+        const help = page.frameLocator(".doc-frame.is-active").getByRole("dialog", { name: "단축키" });
+        await help.waitFor({ state: "visible" });
+        assert.ok((await help.locator("tbody tr").count()) > 10, "단축키 표에 줄이 여럿 있다");
+        assert.ok(await help.locator("body, :scope").first().isVisible());
+        await page.keyboard.press("Escape");
+        await help.waitFor({ state: "hidden" });
+      }
+      // 열기에 실패한 탭은 파일 핸들을 쥐지 않는다: 같은 파일을 다시 열어도 고장난 탭만 앞으로 나오지 않는다 (wesheet 웹판)
+      if (!mainApp && (await page.evaluate(() => typeof window.wsheetHost?.openEntries === "function"))) {
+        const openBroken = () =>
+          page.evaluate(async () => {
+            const win = document.querySelector(".doc-frame.is-active").contentWindow;
+            const file = new File([new Uint8Array([0x50, 0x4b, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8])], "깨진.xlsx");
+            const handle = { kind: "file", name: "깨진.xlsx", getFile: async () => file, isSameEntry: async () => true, queryPermission: async () => "granted", requestPermission: async () => "granted" };
+            await window.wsheetHost.openEntries(win, [{ file, handle }]);
+          });
+        await openBroken();
+        await page.waitForTimeout(1200);
+        const framesAfterFirst = await page.locator("iframe").count();
+        assert.ok(!(await page.title()).includes("깨진"), "열기에 실패한 탭에 파일 이름이 남지 않는다");
+        await openBroken();
+        await page.waitForTimeout(1200);
+        assert.equal(await page.locator("iframe").count(), framesAfterFirst, "같은 파일을 다시 열면 고장난 탭을 다시 쓴다(탭이 늘지 않는다)");
+        assert.ok(!(await page.title()).includes("깨진"), "다시 열어도 파일 이름이 남지 않는다");
       }
       assert.deepEqual(errors, [], "웹 화면 오류");
       console.log(`PASS ${name}: modal focus, shortcuts, accessible name, grid focus (${origin})`);
