@@ -375,7 +375,7 @@ const TOOLS = [
         path: PATH,
         sheet: { type: "string", description: "차트를 놓을 시트 (없으면 데이터가 있는 시트)" },
         chart: { type: "string", description: "고칠 차트의 이름 또는 번호 (주지 않으면 새 차트)" },
-        data_range: RANGE('차트로 그릴 범위 (머리글 포함, 예: "A1:D13", 다른 시트면 "자료!A1:C10"). 새 차트에는 꼭 준다'),
+        data_range: RANGE('차트로 그릴 범위 (머리글 포함, 예: "A1:D13", 다른 시트면 "자료!A1:C10"). 떨어진 열은 쉼표로 잇는다: "A1:A6,D1:D6". 합계 행은 빼고 준다. 새 차트에는 꼭 준다'),
         type: { type: "string", enum: ["column", "bar", "line", "area", "pie", "doughnut", "scatter", "radar"], description: "column 세로 막대(기본), bar 가로 막대, line 꺾은선, area 영역, pie 원형, doughnut 도넛, scatter 분산형(첫 열이 X 값), radar 방사형" },
         grouping: { type: "string", enum: ["clustered", "stacked", "percent"], description: "막대·꺾은선·영역: 묶은(기본)·누적·100% 누적" },
         title: { type: "string", description: "차트 제목 (없으면 계열이 하나일 때 그 이름, 빈 글이면 제목 없음)" },

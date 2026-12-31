@@ -566,20 +566,25 @@ const refText = (sheet, range) => {
  * @param {"auto"|"columns"|"rows"} by
  */
 export const seriesFromRange = (wb, sheet, range, { by = "auto", type = "column" } = {}) => {
-  const rows = range.bottom - range.top + 1;
-  const cols = range.right - range.left + 1;
+  // 떨어진 범위(joinAreas): 고르지 않은 열·행은 없는 것으로 본다. 계열 하나가 이어진 칸이 되게 방향을 정한다
+  const useCol = (col) => !range.cols || range.cols.has(col);
+  const useRow = (row) => !range.rows || range.rows.has(row);
+  if (range.cols) by = "columns";
+  else if (range.rows) by = "rows";
+  const rows = range.rows ? range.rows.size : range.bottom - range.top + 1;
+  const cols = range.cols ? range.cols.size : range.right - range.left + 1;
   if (rows * cols > 200000) throw new OpError("차트 범위가 너무 커요. 20만 칸 안으로 골라 주세요.");
   const rowAll = (row, from, to, test) => {
-    for (let col = from; col <= to; col += 1) if (!test(wb, sheet, row, col)) return false;
+    for (let col = from; col <= to; col += 1) if (useCol(col) && !test(wb, sheet, row, col)) return false;
     return true;
   };
   const colAll = (col, from, to, test) => {
-    for (let row = from; row <= to; row += 1) if (!test(wb, sheet, row, col)) return false;
+    for (let row = from; row <= to; row += 1) if (useRow(row) && !test(wb, sheet, row, col)) return false;
     return true;
   };
   const someText = (cells) => cells.some(([row, col]) => typeof cellValue(sheet, row, col) === "string" && cellValue(sheet, row, col) !== "");
   // 머리 행·항목 열 알아보기
-  let headerRow = rows > 1 && rowAll(range.top, range.left, range.right, isLabelCell) && someText(Array.from({ length: cols }, (_, i) => [range.top, range.left + i]));
+  let headerRow = rows > 1 && rowAll(range.top, range.left, range.right, isLabelCell) && someText(Array.from({ length: range.right - range.left + 1 }, (_, i) => [range.top, range.left + i]).filter(([, col]) => useCol(col)));
   let labelCol = cols > 1 && colAll(range.left, range.top + (headerRow ? 1 : 0), range.bottom, isLabelCell);
   // 분산형: 첫 열이 숫자면 X 값
   const scatterX = type === "scatter" && cols > 1 && !labelCol;
@@ -594,6 +599,7 @@ export const seriesFromRange = (wb, sheet, range, { by = "auto", type = "column"
   if (inColumns) {
     const top = range.top + (headerRow ? 1 : 0);
     for (let col = range.left + (labelCol || scatterX ? 1 : 0); col <= range.right; col += 1) {
+      if (!useCol(col)) continue;
       series.push({
         name: headerRow ? { ref: refText(sheet, { top: range.top, left: col, bottom: range.top, right: col }) } : { text: `계열${series.length + 1}` },
         cat: labelCol || scatterX ? { ref: refText(sheet, { top, left: range.left, bottom: range.bottom, right: range.left }) } : null,
@@ -603,6 +609,7 @@ export const seriesFromRange = (wb, sheet, range, { by = "auto", type = "column"
   } else {
     const left = range.left + (labelCol ? 1 : 0);
     for (let row = range.top + (headerRow ? 1 : 0); row <= range.bottom; row += 1) {
+      if (!useRow(row)) continue;
       series.push({
         name: labelCol ? { ref: refText(sheet, { top: row, left: range.left, bottom: row, right: range.left }) } : { text: `계열${series.length + 1}` },
         cat: headerRow ? { ref: refText(sheet, { top: range.top, left, bottom: range.top, right: range.right }) } : null,

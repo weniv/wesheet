@@ -27,6 +27,18 @@ const clip = (text, width, size) => {
   return `${out}…`;
 };
 
+/** 낱말 사이에서 줄을 바꿔 width 안에 넣는다. maxLines로 모자라거나 한 낱말이 더 길면 null */
+export const wrapLabel = (text, width, size, maxLines = 2) => {
+  const lines = [];
+  for (const word of String(text).split(/\s+/).filter(Boolean)) {
+    if (textWidth(word, size) > width) return null;
+    const joined = lines.length ? `${lines[lines.length - 1]} ${word}` : word;
+    if (lines.length && textWidth(joined, size) <= width) lines[lines.length - 1] = joined;
+    else lines.push(word);
+  }
+  return lines.length <= maxLines ? (lines.length ? lines : [""]) : null;
+};
+
 const pointColor = (plot, series, index, seriesIndex) => {
   const own = series.points.find((item) => item.index === index)?.color;
   if (own) return own;
@@ -78,9 +90,14 @@ const CategoryPlot = ({ plots, box, categories, valueFormat }) => {
   const catAxis = plots.flatMap((plot) => plot.axes).find((item) => item.kind === "catAx" || item.kind === "dateAx") || {};
   const valueDeleted = axis.deleted;
   const catDeleted = catAxis.deleted;
+  // 항목 이름이 한 줄에 다 안 들어가면 엑셀처럼 두 줄로 나눈다. 두 줄로도 안 되면 예전처럼 건너뛴다
+  const slotWidth = (box.width - 6 - (valueDeleted ? 4 : tickWidth)) / count;
+  const tight = !horizontal && !catDeleted && categories.some((item) => textWidth(item, 9) + 4 > slotWidth);
+  const wrapped = tight ? categories.map((item) => wrapLabel(item, slotWidth - 4, 9)) : null;
+  const catLines = wrapped && wrapped.every(Boolean) ? wrapped : null;
   const area = horizontal
     ? { left: box.left + (catDeleted ? 4 : Math.min(box.width * 0.3, Math.max(...categories.map((item) => textWidth(item, 9))) + 8)), top: box.top + 4, right: box.left + box.width - 6, bottom: box.top + box.height - (valueDeleted ? 4 : 16) }
-    : { left: box.left + (valueDeleted ? 4 : tickWidth), top: box.top + 6, right: box.left + box.width - 6, bottom: box.top + box.height - (catDeleted ? 4 : 18) };
+    : { left: box.left + (valueDeleted ? 4 : tickWidth), top: box.top + 6, right: box.left + box.width - 6, bottom: box.top + box.height - (catDeleted ? 4 : catLines ? 29 : 18) };
   const span = scale.max - scale.min || 1;
   const valuePos = (value) => {
     const ratio = (Math.max(scale.min, Math.min(scale.max, value)) - scale.min) / span;
@@ -110,7 +127,7 @@ const CategoryPlot = ({ plots, box, categories, valueFormat }) => {
   });
   // 범주 글자 (겹치면 건너뛴다)
   if (!catDeleted) {
-    const every = Math.max(1, Math.ceil(categories.reduce((max, item) => Math.max(max, horizontal ? 12 : textWidth(item, 9) + 4), 0) / slot));
+    const every = catLines ? 1 : Math.max(1, Math.ceil(categories.reduce((max, item) => Math.max(max, horizontal ? 12 : textWidth(item, 9) + 4), 0) / slot));
     categories.forEach((item, i) => {
       if (i % every) return;
       items.push(
@@ -120,7 +137,7 @@ const CategoryPlot = ({ plots, box, categories, valueFormat }) => {
           </text>
         ) : (
           <text key={`c${i}`} x={slotStart(i) + slot / 2} y={area.bottom + 12} fontSize="9" textAnchor="middle" fill={TEXT}>
-            {clip(item, slot * every - 2, 9)}
+            {catLines ? catLines[i].map((line, row) => <tspan key={row} x={slotStart(i) + slot / 2} dy={row ? 11 : 0}>{line}</tspan>) : clip(item, slot * every - 2, 9)}
           </text>
         )
       );

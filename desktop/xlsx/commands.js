@@ -41,6 +41,33 @@ const pickRange = (wb, args, context, key = "range", { required = true } = {}) =
   return { sheet, range: parsed.range };
 };
 
+/** 쉼표로 이은 범위를 나눈다 (시트 이름의 따옴표 안 쉼표는 그대로) */
+const splitAreas = (text) => String(text).match(/(?:'(?:[^']|'')*'|[^,'])+/g)?.map((part) => part.trim()).filter(Boolean) || [];
+
+/**
+ * 차트 데이터 범위. 엑셀에서 Ctrl로 고른 것처럼 떨어진 범위("A1:A6,D1:D6")도 받는다.
+ * 행이 같으면 고른 열만, 열이 같으면 고른 행만 쓴다 (range.cols·range.rows에 고른 것을 담는다).
+ */
+const pickChartRange = (wb, args, context) => {
+  const parts = splitAreas(args.data_range);
+  if (parts.length < 2) return pickRange(wb, args, context, "data_range");
+  const picked = parts.map((part) => pickRange(wb, { ...args, data_range: part }, context, "data_range"));
+  // 뒤 범위에 시트를 안 적었으면 첫 범위의 시트로 본다 ("자료!A1:A6,D1:D6")
+  const { sheet } = picked[0];
+  if (picked.some((item, i) => item.sheet !== sheet && parts[i].includes("!"))) throw new OpError("data_range의 떨어진 범위는 모두 같은 시트여야 해요.");
+  const areas = picked.map((item) => item.range);
+  const box = {
+    top: Math.min(...areas.map((area) => area.top)),
+    left: Math.min(...areas.map((area) => area.left)),
+    bottom: Math.max(...areas.map((area) => area.bottom)),
+    right: Math.max(...areas.map((area) => area.right)),
+  };
+  const spread = (from, to) => areas.flatMap((area) => Array.from({ length: area[to] - area[from] + 1 }, (_, i) => area[from] + i));
+  if (areas.every((area) => area.top === box.top && area.bottom === box.bottom)) return { sheet, range: { ...box, cols: new Set(spread("left", "right")) } };
+  if (areas.every((area) => area.left === box.left && area.right === box.right)) return { sheet, range: { ...box, rows: new Set(spread("top", "bottom")) } };
+  throw new OpError(`떨어진 범위는 시작 행과 끝 행이 같아야 해요 (예: "A1:A6,D1:D6"). 받은 값: ${args.data_range}`);
+};
+
 const pickCell = (text, key = "cell") => {
   const cell = parseA1(String(text ?? "").replace(/^.*!/, ""));
   if (!cell) throw new OpError(`${key}에 "B2" 같은 칸 주소를 주세요 (받은 값: ${text}).`);
@@ -486,7 +513,7 @@ export const EDIT_COMMANDS = {
     // chart를 주면 그 차트를 고친다 (도구를 늘리지 않고 인자를 넓힌다)
     if (args.chart !== undefined && args.chart !== null && args.chart !== "") return updateChartCommand(wb, args, context);
     if (!args.data_range) throw new OpError('data_range에 차트로 그릴 범위를 주세요 (예: "A1:C6", 첫 행은 머리글, 첫 열은 항목 이름).');
-    const data = pickRange(wb, args, context, "data_range");
+    const data = pickChartRange(wb, args, context);
     const sheet = args.sheet ? pickSheet(wb, args.sheet, context) : data.sheet;
     const cell = args.cell ? pickCell(args.cell) : null;
     const options = chartOptions(args);
@@ -517,7 +544,7 @@ const updateChartCommand = (wb, args, context) => {
   const item = findObject(wb, sheet, args.chart);
   const change = chartOptions(args);
   if (args.data_range) {
-    const data = pickRange(wb, args, context, "data_range");
+    const data = pickChartRange(wb, args, context);
     change.range = data.range;
     change.dataSheet = data.sheet;
   }

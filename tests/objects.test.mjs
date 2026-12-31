@@ -58,6 +58,26 @@ test("차트를 넣으면 화면이 읽고, 저장해 다시 열어도 남는다
   assert.ok(again.pkg.contentType("xl/drawings/drawing1.xml").includes("drawing+xml"));
 });
 
+test("차트 범위: 떨어진 열만 골라 그리고(A1:A4,C1:C4), 저장해 다시 열어도 그 열을 가리킨다", () => {
+  const wb = scoreBook();
+  const result = runCommand(wb, "insert_chart", { data_range: "A1:A4,C1:C4" });
+  assert.match(result.text, /계열 1개/);
+  const read = (book) => sheetCharts(book, book.worksheets[0])[0].chart.plots[0];
+  assert.deepEqual(read(wb).series.map((s) => s.name), ["수학"]);
+  const plain = scoreBook();
+  runCommand(plain, "insert_chart", { data_range: "A1:C4" });
+  assert.deepEqual(read(wb).series[0].values, read(plain).series[1].values);
+  assert.deepEqual(read(openWorkbook(saveWorkbook(wb, "xlsx"), "a.xlsx")).series.map((s) => s.name), ["수학"]);
+  // 시트 이름을 첫 범위에만 적어도 되고, 열이 같은 떨어진 행도 된다
+  const name = wb.worksheets[0].name;
+  assert.match(runCommand(wb, "insert_chart", { data_range: `'${name}'!A1:A4,B1:B4` }).text, /계열 1개/);
+  assert.match(runCommand(wb, "insert_chart", { data_range: "A1:C1,A3:C3" }).text, /계열 1개/);
+  // 행이 어긋난 범위는 까닭을 알리고 아무것도 넣지 않는다
+  const before = sheetCharts(wb, wb.worksheets[0]).length;
+  assert.throws(() => runCommand(wb, "insert_chart", { data_range: "A1:A4,C2:C4" }), /시작 행과 끝 행이 같아야/);
+  assert.equal(sheetCharts(wb, wb.worksheets[0]).length, before);
+});
+
 test("여러 종류의 차트 XML을 화면이 그 종류로 읽는다", () => {
   const wb = scoreBook();
   for (const type of ["bar", "line", "area", "pie", "doughnut", "scatter", "radar"]) runCommand(wb, "insert_chart", { data_range: "A1:C4", type, grouping: type === "bar" ? "stacked" : undefined });
